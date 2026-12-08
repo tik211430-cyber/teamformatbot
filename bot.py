@@ -178,6 +178,13 @@ def is_phone_number(value: str) -> bool:
     return clean.isdigit() and len(clean) in (10, 11) and clean.startswith("01")
 
 
+def is_placeholder(value: str) -> bool:
+    """Khali slot bojhate '...' / '..' / '…' / '-' likha kina.
+    Gemini khali slot e majhe majhe '...' bosay - oita naam na,
+    khali hisebe dhorte hobe, jate reply te dot dot na ase."""
+    return bool(re.fullmatch(r"(?:\.{2,}|…+|[-–—]+)", value.strip()))
+
+
 def is_payment_line(line_noprefix: str) -> bool:
     """bKash / Nagad / Rocket / contact number er line kina.
     TEAM / PLAYER / IGN thakle eta payment line na - banan vul holeo."""
@@ -241,6 +248,8 @@ def parse_teams(text: str):
             if not value:
                 # "TEAM NAME EXAMPLE1" - colon chara
                 value = _strip_leading_label(line_noprefix, ("team", "name"))
+            if is_placeholder(value):
+                value = ""
             new_team(value)
             continue
 
@@ -255,8 +264,8 @@ def parse_teams(text: str):
             if not value:
                 # "IGN DSHDH" / "PLAYER FHHF" - colon chara
                 value = _strip_leading_label(line_noprefix, ("ign", "player", "name"))
-            if not value or is_phone_number(value):
-                continue  # khali IGN 2: skip, number o player na
+            if not value or is_phone_number(value) or is_placeholder(value):
+                continue  # khali IGN 2: skip, number o player na, '...' o na
             if current is None:
                 new_team("")
             current["players"].append(value)
@@ -265,7 +274,7 @@ def parse_teams(text: str):
         # 3) Colon ache kintu label chini na - value tai player
         if ":" in line_noprefix:
             value = extract_after_colon(line_noprefix)
-            if value and not is_phone_number(value):
+            if value and not is_phone_number(value) and not is_placeholder(value):
                 if current is None:
                     new_team("")
                 current["players"].append(value)
@@ -274,7 +283,7 @@ def parse_teams(text: str):
         # 5) Colon nai, label nai - shudhu ekta naam
         # Team nai -> team name, team ache ar player 5 er kom -> player
         # Shudhu number hole oita player na, skip
-        if is_phone_number(line_noprefix):
+        if is_phone_number(line_noprefix) or is_placeholder(line_noprefix):
             continue
         if current is None:
             new_team(line_noprefix)
@@ -293,20 +302,11 @@ def format_teams(teams):
         return ""
     out_lines = []
     for i, t in enumerate(teams, start=1):
-        team_name = to_simple_text(t['team'])
-        if team_name:
-            out_lines.append(f"{i}. TEAM NAME : {team_name}")
-        else:
-            out_lines.append(f"{i}. TEAM NAME")
+        out_lines.append(f"{i}. TEAM NAME : {to_simple_text(t['team'])}")
         players = t["players"][:5]
         for j in range(1, 6):
             name = players[j - 1] if j - 1 < len(players) else ""
-            name = to_simple_text(name)
-            if name:
-                out_lines.append(f"PLAYER NAME {j} : {name}")
-            else:
-                # Khali slot - line ta thakbe, kintu colon thakbe na
-                out_lines.append(f"PLAYER NAME {j}")
+            out_lines.append(f"PLAYER NAME {j} : {to_simple_text(name)}")
         out_lines.append("")  # team er majhe khali line
     return "\n".join(out_lines).rstrip() + "\n"
 
