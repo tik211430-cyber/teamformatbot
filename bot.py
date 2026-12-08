@@ -21,7 +21,11 @@ Rules:
 import os
 import re
 import difflib
+import json
+import threading
 import unicodedata
+import urllib.request
+import urllib.error
 import logging
 from telegram import Update
 from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
@@ -298,6 +302,90 @@ def format_teams(teams):
     return "\n".join(out_lines).rstrip() + "\n"
 
 
+# ---- Gemini AI diye sajano (key rotation shoho) ----
+
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+_gemini_keys = [k.strip() for k in os.environ.get("GEMINI_API_KEYS", "").split(",") if k.strip()]
+_gemini_key_index = 0
+_gemini_lock = threading.Lock()
+
+GEMINI_PROMPT = (
+    "You format messy Free Fire team lists. Output ONLY the formatted list, "
+    "no explanation, no code fences, no extra text.\n\n"
+    "Format exactly like this:\n"
+    "1. TEAM NAME : EXAMPLE1\n"
+    "PLAYER NAME 1 : DSHDH\n"
+    "PLAYER NAME 2 : FFJNF\n"
+    "PLAYER NAME 3 : FHHF\n"
+    "PLAYER NAME 4 :\n"
+    "PLAYER NAME 5 :\n\n"
+    "Rules:\n"
+    "- Every team has exactly 5 PLAYER NAME slots; leave empty slots blank.\n"
+    "- Number the teams 1, 2, 3, ... with a blank line between teams.\n"
+    "- Treat IGN, IGN NAME, PLAYER, PLAYER NAME and MEMBER as players, in order.\n"
+    "- Skip bKash / Nagad / Rocket / payment / contact phone numbers (11-digit numbers) - never put them as players.\n"
+    "- Convert stylish / fancy fonts to simple plain text (bold, script, fraktur, double-struck, fullwidth, circled, small-caps letters become normal letters; remove decorative symbols).\n"
+    "- Understand misspelled labels (TEM, PLAER, PALYER, IGNN, NMAE) - they mean TEAM, PLAYER, IGN, NAME.\n"
+    "- Do not change names otherwise; keep numbers inside names (for example NFY10).\n"
+    "- If the message is not a team list at all, reply with exactly: NO_TEAMS\n\n"
+    "Messy list:\n"
+)
+
+
+def _gemini_call(key: str, text: str, timeout: int = 25):
+    """Ekta key diye Gemini ke call kore. Success hole text dey,
+    na hole None dey."""
+    url = (
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{GEMINI_MODEL}:generateContent"
+    )
+    body = json.dumps({
+        "contents": [{"parts": [{"text": GEMINI_PROMPT + text}]}],
+        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 4096},
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        url, data=body,
+        headers={"Content-Type": "application/json", "x-goog-api-key": key},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+        out = "".join(p.get("text", "") for p in parts).strip()
+        # Code block er chinno thakle soray
+        out = re.sub(r"^```\w*\n?", "", out)
+        out = re.sub(r"\n?```$", "", out).strip()
+        if not out or out == "NO_TEAMS" or "team name" not in out.lower():
+            return None
+        return out
+    except Exception as e:
+        print(f"Gemini call failed: {e!r}", flush=True)
+        return None
+
+
+def format_with_gemini(text: str):
+    """Gemini API diye list sajay. Ekta key er limit sesh hole
+    (429 / quota / invalid key) porer key diye try kore. Sob key
+    fail korle None dey - tokhon niyom-moto parser kaj korbe."""
+    if not _gemini_keys:
+        return None
+    global _gemini_key_index
+    with _gemini_lock:
+        start = _gemini_key_index
+        for n in range(len(_gemini_keys)):
+            idx = (start + n) % len(_gemini_keys)
+            key = _gemini_keys[idx]
+            result = _gemini_call(key, text)
+            if result is not None:
+                _gemini_key_index = idx
+                return result
+            # Ei key kaj korlo na - porer key try korbo
+            _gemini_key_index = (idx + 1) % len(_gemini_keys)
+            print(f"Gemini key {idx + 1}/{len(_gemini_keys)} fail, porer key try korchi", flush=True)
+    return None
+
+
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "👋 Triple Strike Team Format Bot\n\n"
@@ -310,7 +398,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "PLAYER NAME 5 : \n\n"
         "IGN / PLAYER — jekono label dilei cholbe, khali line skip hobe.\n\n"
         "Banan vul holeo cholbe — TEAM / PLAYER / IGN banan vul likhleo bot dhore felbe, ar amader format ei sajabe.\n\n"
-        "Stylish font er naam dile simple text e convert kore dibe."
+        "Stylish font er naam dile simple text e convert kore dibe.\n\n"
+        "Gemini AI diye sajano hoy."
     )
 
 
@@ -319,6 +408,12 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not text.strip():
         return
     if text.strip().startswith("/"):
+        return
+
+    # Age Gemini AI diye sajanor try - na parle niyom-moto parser
+    formatted = format_with_gemini(text)
+    if formatted is not None:
+        await update.message.reply_text(formatted)
         return
 
     teams = parse_teams(text)
