@@ -304,7 +304,7 @@ def format_teams(teams):
 
 # ---- Gemini AI diye sajano (key rotation shoho) ----
 
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
 _gemini_keys = [k.strip() for k in os.environ.get("GEMINI_API_KEYS", "").split(",") if k.strip()]
 _gemini_key_index = 0
 _gemini_lock = threading.Lock()
@@ -359,6 +359,13 @@ def _gemini_call(key: str, text: str, timeout: int = 25):
         if not out or out == "NO_TEAMS" or "team name" not in out.lower():
             return None
         return out
+    except urllib.error.HTTPError as e:
+        try:
+            detail = e.read().decode("utf-8")[:300]
+        except Exception:
+            detail = ""
+        print(f"Gemini call failed: HTTP {e.code} {e.reason} - {detail}", flush=True)
+        return None
     except Exception as e:
         print(f"Gemini call failed: {e!r}", flush=True)
         return None
@@ -383,6 +390,7 @@ def format_with_gemini(text: str):
             # Ei key kaj korlo na - porer key try korbo
             _gemini_key_index = (idx + 1) % len(_gemini_keys)
             print(f"Gemini key {idx + 1}/{len(_gemini_keys)} fail, porer key try korchi", flush=True)
+    print("Gemini sob key fail - niyom-moto parser diye reply dibe", flush=True)
     return None
 
 
