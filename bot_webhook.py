@@ -26,7 +26,7 @@ import urllib.error
 from flask import Flask, request, jsonify
 
 # bot.py theke parser use korchi - eki niyom
-from bot import parse_teams, format_teams, format_with_gemini
+from bot import parse_teams, format_teams, format_with_gemini, normalize_gemini_output
 
 TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 WEBHOOK_URL = os.environ.get("WEBHOOK_URL", "")  # jemon https://teamformatbot.onrender.com/webhook
@@ -98,7 +98,10 @@ def handle_update(update):
     # Age Gemini AI diye sajanor try - na parle niyom-moto parser
     formatted = format_with_gemini(text)
     if formatted is not None:
-        send_message(chat_id, formatted)
+        # Gemini bujhlo, kintu tar reply-r format ta fixed niyome
+        # firiye neya holo - thik 5 slot, stylish naam simple,
+        # payment number baad - jate reply sob somoy nirvul hoy
+        send_message(chat_id, normalize_gemini_output(formatted))
         return
     teams = parse_teams(text)
     if not teams or all(not t["team"] and not t["players"] for t in teams):

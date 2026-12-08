@@ -293,13 +293,52 @@ def format_teams(teams):
         return ""
     out_lines = []
     for i, t in enumerate(teams, start=1):
-        out_lines.append(f"{i}. TEAM NAME : {to_simple_text(t['team'])}")
+        team_name = to_simple_text(t['team'])
+        if team_name:
+            out_lines.append(f"{i}. TEAM NAME : {team_name}")
+        else:
+            out_lines.append(f"{i}. TEAM NAME")
         players = t["players"][:5]
         for j in range(1, 6):
             name = players[j - 1] if j - 1 < len(players) else ""
-            out_lines.append(f"PLAYER NAME {j} : {to_simple_text(name)}")
+            name = to_simple_text(name)
+            if name:
+                out_lines.append(f"PLAYER NAME {j} : {name}")
+            else:
+                # Khali slot - line ta thakbe, kintu colon thakbe na
+                out_lines.append(f"PLAYER NAME {j}")
         out_lines.append("")  # team er majhe khali line
     return "\n".join(out_lines).rstrip() + "\n"
+
+
+def normalize_gemini_output(text: str):
+    """Gemini-r raw reply ke user er fixed format e firiye ane.
+    Gemini bujhe sajay, kintu tar reply te slot kom/beshi hote pare,
+    stylish naam stylish-e thakte pare, ba payment number player
+    hoye jete pare. Tai Gemini-r reply ke abar niyom-moto parser
+    diye pore format_teams() diye sajano hoy — ete prottek team e
+    thik 5 ta slot, khali slot blank, stylish naam simple, ar
+    payment number baad — garanty thake. Parse korte na parle
+    Gemini-r asol reply tai ferot jay, kichu haray na."""
+    if not text:
+        return text
+    lines = text.splitlines()
+    # Gemini jodi age kichu kotha likhe fele ("Here is..."), prothom
+    # TEAM NAME line er ager sob bad — parse_teams oigula ke team
+    # vebe vul korbe.
+    start = None
+    for i, line in enumerate(lines):
+        noprefix = re.sub(r'^\d+\s*[\.\)]\s*', '', line.strip())
+        label = noprefix.split(":", 1)[0] if ":" in noprefix else noprefix
+        if _is_team_label(label):
+            start = i
+            break
+    if start is None:
+        return text
+    teams = parse_teams("\n".join(lines[start:]))
+    if not teams or all(not t["team"] and not t["players"] for t in teams):
+        return text
+    return format_teams(teams)
 
 
 # ---- Gemini AI diye sajano (key rotation shoho) ----
@@ -421,7 +460,10 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # Age Gemini AI diye sajanor try - na parle niyom-moto parser
     formatted = format_with_gemini(text)
     if formatted is not None:
-        await update.message.reply_text(formatted)
+        # Gemini bujhlo, kintu tar reply-r format ta fixed niyome
+        # firiye neya holo - thik 5 slot, stylish naam simple,
+        # payment number baad - jate reply sob somoy nirvul hoy
+        await update.message.reply_text(normalize_gemini_output(formatted))
         return
 
     teams = parse_teams(text)
